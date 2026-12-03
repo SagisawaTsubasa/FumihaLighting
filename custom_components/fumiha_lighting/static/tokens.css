@@ -9,9 +9,17 @@
    Naming: fx-* = structural tokens + shell chrome; cx-* = shared component
    classes (port of the Codex tokens.css component layer). Pages use the
    cx-* classes plus the fx-page/fx-body structural wrappers; only the shell
-   uses the fx-shell* chrome. This file ships as a verbatim copy in two
-   repos (FumihaHub shell + FumihaLighting standalone fallback, FXH R1 #3) —
-   keep both sides in sync (see the checklist at the .cx-note block).
+   uses the fx-shell* chrome. This file ships as a VERBATIM copy across
+   FOUR live repos: FumihaHub (canonical source), FumihaLighting,
+   Stockroom and WHA-State-Scanner (origin: FXH R1 #3 dual-repo era).
+   Any edit must be re-synced byte-identically to all four with a manifest
+   version bump per repo; the standing drift gate is
+   FumihaHub/dev/check_tokens_sync.py (sha256 + filecmp over all four).
+   The retired lux_balance / auto_night_light copies (540-line v1,
+   retired 2026-10-14) are EXEMPT from the sync surface — never backport
+   this v2 file onto them. The "shell present" criterion field is
+   window.FUMIHA.shellTokensHref (sole writer: the Hub shell's _boot);
+   tokensHref remains a dual-written payload for retired-kit compat.
 
    Contrast note: semantic colors use HA's theme-adjusted --success-color /
    --warning-color / --error-color where available; the hardcoded fallbacks
@@ -471,8 +479,11 @@ body * {
  * warn/err 语义色条不是用户投诉面，改由变体自带完整 border-left 保渲染；
  * ANL-F-154：告警文案比正文更小是降级——warn/err 单独回到 11.5px；基础
  * 圆角归一 8px（竖条删除后 0 8px 8px 0 的左直角残留不是用户投诉面）。
- * 本文件与 FumihaLighting/custom_components/fumiha_lighting/static/tokens.css 的
- * .cx-note/.fx-page/.fx-dialog::backdrop 块保持逐字一致——改任一侧必须同步另一侧并 bump 双仓版本；
+ * 本文件为四仓逐字同代件（FumihaHub=canonical 源 + FumihaLighting + Stockroom +
+ * WHA-State-Scanner；含 .cx-note/.fx-page/.fx-dialog::backdrop 块）——改任一侧必须
+ * 四仓逐字同步并各 bump 仓版本；lux_balance / auto_night_light 退役旧代副本
+ * （2026-10-14 退役）明示豁免出同步面，不得回填新代；
+ * 对拍门=FumihaHub/dev/check_tokens_sync.py（sha256+filecmp 四仓全集）；
  * .fx-page 的双语义与全文件逐字同步说明见文件头注（FXH R1 #3）） */
 .cx-note {
   background: var(--fx-raise);

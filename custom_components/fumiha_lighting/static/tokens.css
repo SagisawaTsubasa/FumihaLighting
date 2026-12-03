@@ -17,6 +17,14 @@
    --warning-color / --error-color where available; the hardcoded fallbacks
    are tuned for white backgrounds and are re-checked against dark themes
    during the visual pass (L3).
+
+   B lucian visual language pass (2026-12-04, 文羽面板 B 批步 0.1): outlined
+   cards (16px radius, 1px 14% ink border, no shadow), pill badges (999px /
+   weight 650), heavier metric numerals (26px/750) + 12px labels, shell
+   chrome weight bump, and the cx-legend-grad continuous legend class.
+   HA theme-variable contract and the dual-theme mechanism are untouched.
+   fx-error / fx-dialog keep 10px radius (not in the step-0.1 scope list —
+   revisit if the family review flags them).
    ========================================================================== */
 
 /* Tokens land on :host (shadow trees — production) and on body (document —
@@ -93,7 +101,7 @@ body * {
 
 .fx-topbar h1 {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 650;
   margin: 0;
   letter-spacing: 0.2px;
 }
@@ -223,13 +231,15 @@ body * {
   top: 1px;
 }
 
-/* provider badge: first segment of the page id, mono lowercase */
+/* provider badge: first segment of the page id, mono lowercase — B lucian
+ * pill form (999px, weight 650) */
 .fx-badge {
   font-family: var(--fx-mono);
   font-size: 9.5px;
   line-height: 1;
-  padding: 3px 5px;
-  border-radius: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-weight: 650;
   background: var(--fx-raise);
   color: var(--fx-sub);
   text-transform: lowercase;
@@ -271,10 +281,11 @@ body * {
    Shared components (cx-*) — pages build everything from these
    -------------------------------------------------------------------------- */
 
+/* B lucian outlined card: 16px radius, 1px 14% ink border, no shadow */
 .fx-card {
   background: var(--fx-panel);
-  border: 1px solid var(--fx-edge);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--fx-txt) 14%, transparent);
+  border-radius: 16px;
   padding: 14px 16px;
   margin-bottom: 14px;
 }
@@ -301,14 +312,14 @@ body * {
 
 .cx-metric .v {
   font-family: var(--fx-mono);
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 26px;
+  font-weight: 750;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
 
 .cx-metric .l {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fx-sub);
 }
 
@@ -329,6 +340,7 @@ body * {
   border: 1px solid var(--fx-edge);
   background: var(--fx-raise);
   font-size: 11.5px;
+  font-weight: 650;
   color: var(--fx-txt);
 }
 
@@ -391,6 +403,27 @@ body * {
 .cx-bar.tone-ok .fill { background: var(--fx-ok); }
 .cx-bar.tone-warn .fill { background: var(--fx-warn); }
 .cx-bar.tone-err .fill { background: var(--fx-err); }
+
+/* B lucian continuous legend: gradient swatch + caption row (trip-count
+ * heatmap depth scale and any other continuous scale — replaces the old
+ * four-step discrete legend). Scale = color-mix(accent→ink) filled by JS
+ * via inline style; the class only fixes geometry. */
+.cx-legend-grad {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--fx-sub);
+}
+
+.cx-legend-grad .swatch {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--fx-accent) 10%, var(--fx-panel)),
+    var(--fx-accent));
+}
 
 /* buttons */
 .cx-btn {
@@ -480,12 +513,13 @@ body * {
   margin: 0;
 }
 
-/* small mono pill (provider marks, versions) */
+/* small mono pill (provider marks, versions) — B lucian pill form */
 .cx-tag {
   font-family: var(--fx-mono);
   font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 650;
   background: var(--fx-raise);
   color: var(--fx-sub);
 }

@@ -1139,7 +1139,12 @@ class AnlPage extends HTMLElement {
       summary,
       kit.el("div", { class: "fx-grid", style: { marginTop: "12px" } }, lightCards),
       kit.el("div", { style: { marginTop: "12px" } },
-        kit.el("h2", { text: "锚点时刻表" }),
+        // B lucian 步 2.1：卡内分区标题与 .fx-card > h2 同刻度（13.5px/600）
+        // ——嵌套 h2 落 UA 默认（~19.5px/700）会压过卡片标题，层级倒挂
+        kit.el("h2", {
+          text: "锚点时刻表",
+          style: { fontSize: "13.5px", fontWeight: "600", margin: "0 0 10px" },
+        }),
         (m.anchors || []).length
           ? kit.el("table", { class: "cx-table" },
               kit.el("thead", {},

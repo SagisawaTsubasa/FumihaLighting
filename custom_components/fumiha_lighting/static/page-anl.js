@@ -270,7 +270,15 @@ class AnlPage extends HTMLElement {
 
     const root = this.shadowRoot;
     root.innerHTML = "";
-    if (!window.FUMIHA.tokensHref) window.FUMIHA.tokensHref = LOCAL_TOKENS_HREF;
+    // Same guard as page-lux: claim the global slot only when it is empty or
+    // already points into this repo — a foreign value (retired lux/ANL page
+    // booting first) must not feed kit.addTokens a stale URL
+    // (SR-BLUCIAN-133 R1 [1] sibling defect).
+    if (
+      !window.FUMIHA.tokensHref ||
+      !window.FUMIHA.tokensHref.startsWith("/fumiha_lighting/")
+    )
+      window.FUMIHA.tokensHref = LOCAL_TOKENS_HREF;
     kit.addTokens(root);
 
     this._lamp = kit.el("span", { class: "fx-lamp", title: "数据连接" });

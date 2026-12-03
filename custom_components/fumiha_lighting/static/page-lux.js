@@ -7,7 +7,9 @@
  *     module bootstraps window.FUMIHA.kit itself from the vendored copy).
  * Both paths end in the same custom element; the only difference is which
  * tokens.css the stylesheet link points at (hub's versioned copy when the
- * shell set window.FUMIHA.tokensHref, our vendored copy otherwise).
+ * shell set window.FUMIHA.shellTokensHref / we already claimed the slot
+ * with our own URL, our vendored copy otherwise — a foreign slot value is
+ * overwritten, never trusted).
  *
  * The element is defined SYNCHRONOUSLY at module evaluation (guarded), so a
  * kit bootstrap failure can never leave an undefined element rendering a
@@ -148,9 +150,17 @@ class LuxBalancePage extends HTMLElement {
 
     const root = this.shadowRoot;
     root.innerHTML = "";
-    // Prefer the shell's versioned tokens (set before pages boot); fall back
-    // to our vendored copy in standalone mode.
-    if (!window.FUMIHA.tokensHref) window.FUMIHA.tokensHref = LOCAL_TOKENS_HREF;
+    // Prefer the shell's versioned tokens (set before pages boot) or our own
+    // value from an earlier boot in this window; a foreign value (e.g. a
+    // retired lux/ANL page that booted first with its old-generation URL)
+    // is overwritten so kit.addTokens below cannot link stale tokens into
+    // this live panel (SR-BLUCIAN-133 R1 [1] sibling defect). Standalone
+    // mode falls back to our vendored copy.
+    if (
+      !window.FUMIHA.tokensHref ||
+      !window.FUMIHA.tokensHref.startsWith("/fumiha_lighting/")
+    )
+      window.FUMIHA.tokensHref = LOCAL_TOKENS_HREF;
     kit.addTokens(root);
 
     this._lamp = kit.el("span", { class: "fx-lamp", title: "数据连接" });

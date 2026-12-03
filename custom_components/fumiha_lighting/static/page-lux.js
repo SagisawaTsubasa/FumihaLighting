@@ -927,8 +927,14 @@ class LuxBalancePage extends HTMLElement {
           class: "cx-note",
           text: "暂无决策记录（闭环未运行或尚无变化）。",
         });
+    // B lucian 步 2.1（文羽面板 B 批）：卡内分区标题与 .fx-card > h2 同刻度
+    // （13.5px/600）——嵌套 h2 不在直接子选择器下会落 UA 默认（~19.5px/700）
+    // 压过卡片标题，标题层级倒挂
     return kit.el("div", { style: { marginTop: "12px" } },
-      kit.el("h2", { text: "最近决策" }),
+      kit.el("h2", {
+        text: "最近决策",
+        style: { fontSize: "13.5px", fontWeight: "600", margin: "0 0 10px" },
+      }),
       body
     );
   }

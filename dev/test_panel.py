@@ -307,6 +307,30 @@ def run_checks(browser, base: str) -> None:
     )
     check("lux: decisions render", "22:41:03" in lux, "")
     check("lux: target metric", "150 lx" in lux, "")
+    # B lucian 步 2.1（文羽面板 B 批）：卡内分区标题与 .fx-card > h2 同刻度
+    # ——嵌套 h2 落 UA 默认（~19.5px/700）压过卡片标题=层级倒挂，计算样式钉防回退
+    lux_sec = page.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const card = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-zone="lux1"]');
+            if (card) {
+              const h = [...card.querySelectorAll('h2')].find(
+                (x) => x.textContent === '最近决策');
+              if (!h) return null;
+              const cs = getComputedStyle(h);
+              return { fs: cs.fontSize, fw: cs.fontWeight };
+            }
+          }
+          return null;
+        }"""
+    )
+    check(
+        "lux B lucian: in-card section heading 13.5px/600 (not UA-default h2)",
+        bool(lux_sec) and lux_sec["fs"] == "13.5px" and lux_sec["fw"] == "600",
+        str(lux_sec),
+    )
     # V1.3.0 联动组 chip：组标签+成员名单（page-lux.js _zoneCard）
     check(
         "lux: link group chip renders label and peers",
@@ -563,6 +587,29 @@ def run_checks(browser, base: str) -> None:
         "anl: override badge + mismatch steps",
         "手动接管" in hallway and "连续偏离 2 步" in hallway,
         hallway[:100],
+    )
+    # B lucian 步 2.1：卡内分区标题与 .fx-card > h2 同刻度（层级倒挂防回退钉）
+    anl_sec = page.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const card = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-manager="anl1"]');
+            if (card) {
+              const h = [...card.querySelectorAll('h2')].find(
+                (x) => x.textContent === '锚点时刻表');
+              if (!h) return null;
+              const cs = getComputedStyle(h);
+              return { fs: cs.fontSize, fw: cs.fontWeight };
+            }
+          }
+          return null;
+        }"""
+    )
+    check(
+        "anl B lucian: in-card section heading 13.5px/600 (not UA-default h2)",
+        bool(anl_sec) and anl_sec["fs"] == "13.5px" and anl_sec["fw"] == "600",
+        str(anl_sec),
     )
     # ANL-F-046：夹具两字段分叉（transition_enabled=true / transitions_active=
     # false）——chip 必须读生效总闸，旧实现读 transition_enabled 会渲染 → 必红

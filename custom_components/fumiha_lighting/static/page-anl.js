@@ -270,15 +270,22 @@ class AnlPage extends HTMLElement {
 
     const root = this.shadowRoot;
     root.innerHTML = "";
-    // Same guard as page-lux: claim the global slot only when it is empty or
-    // already points into this repo — a foreign value (retired lux/ANL page
-    // booting first) must not feed kit.addTokens a stale URL
+    // Same guard as page-lux: gate on the shell's criterion field (sole
+    // writer: the hub shell _boot — fumiha-hub.js: "pages must gate on
+    // shellTokensHref, never on tokensHref"); in the shell, re-assert the
+    // shell's canonical copy as the payload so kit.addTokens below links
+    // it (FX-BLUCIAN-132 R2 [1]). Standalone (no shell): claim the slot
+    // with our own URL, or overwrite a foreign value (retired lux/ANL page
+    // booting first) so it cannot feed kit.addTokens a stale URL
     // (SR-BLUCIAN-133 R1 [1] sibling defect).
-    if (
+    if (window.FUMIHA.shellTokensHref) {
+      window.FUMIHA.tokensHref = window.FUMIHA.shellTokensHref;
+    } else if (
       !window.FUMIHA.tokensHref ||
       !window.FUMIHA.tokensHref.startsWith("/fumiha_lighting/")
-    )
+    ) {
       window.FUMIHA.tokensHref = LOCAL_TOKENS_HREF;
+    }
     kit.addTokens(root);
 
     this._lamp = kit.el("span", { class: "fx-lamp", title: "数据连接" });

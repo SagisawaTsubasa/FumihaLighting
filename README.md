@@ -75,6 +75,8 @@ python dev/test_panel.py  # Playwright 冒烟
 
 ## 版本历史
 
+- **V1.9.2（2026-12-05，FX-BLUCIAN-132 增补轮 R2 修复）**：page-lux/page-anl 独立 tokensHref 写点前缀守卫升级为「先认判据、再决定载荷」两分支——壳判据字段 `window.FUMIHA.shellTokensHref` 非空（唯一写者=Hub 壳 `_boot`）时重断言载荷槽=壳 canonical 值，页内恢复链 Hub 版 tokens（与 F 腿之前旧守卫行为一致，非新行为面；对齐 SR/WHA 读点已消费判据字段的家族契约，兑现 fumiha-hub.js「pages must gate on shellTokensHref, never on tokensHref」硬契约——FX-BLUCIAN-132 R2 [1]）；无壳（standalone）语义不变：槽空或非 `/fumiha_lighting/` 前缀才写本仓副本，退役 lux/ANL 页先行 boot 的旧代 URL 仍被覆写不信任（TF1 第 4 手防污染原条件逐字保留）。**措辞更正**：V1.9.1 条目所称「判据槽」实为 kit 载荷槽——`tokensHref` 任何人可写、不作判据，判据=`shellTokensHref`（与 Hub README、SR/WHA 口径归一；历史条目按家族纪律不回改，更正记于此）。tokens.css 零改动（四仓 sha256 d21afc29… 不变）；manifest bump 刷新页面模块 `?ver=` 缓存戳。真机验收归用户。
+
 - **V1.9.1（2026-12-04，家族 R1 修复批 F 腿 TF1+TF2）**：tokens.css 同步清单实证化——头注与 .cx-note 同步声明从「双仓」更正为**四仓在役同步面**（FumihaHub=canonical 源+本仓+Stockroom+WHA-State-Scanner，改任一侧必须四仓逐字同步并各 bump 版本），lux_balance/auto_night_light 两份 540 行旧代副本（2026-10-14 退役）明示豁免出同步面、不得回填新代；四份副本同一 plan 批量改后 filecmp 六对全 True（sha256 d21afc29…逐字全同）。page-lux/page-anl 独立 tokensHref 写点加前缀守卫（空或非 `/fumiha_lighting/` 前缀才写全局槽）——退役 lux/ANL 页在同窗先行 boot 时不再把旧代 URL 灌进判据槽喂给 kit.addTokens（SR-BLUCIAN-133 R1 [1] 同族兄弟病灶；kit.addTokens 签名不动，保四份 kit.js 逐字不变量）。壳判据字段 `window.FUMIHA.shellTokensHref` 由 Hub 壳双写落地（Hub 仓 0.3.1，FX 增补轮审查载体）。对拍门=`FumihaHub/dev/check_tokens_sync.py` 常驻（四仓 sha256+filecmp，drift 即 exit 1，首跑绿）。真机验收归用户。
 
 - **V1.9.0（2026-12-04，文羽面板 B lucian 视觉对齐批期 2）**：双页对齐 B lucian 视觉语言——tokens.css 随 FumihaHub 主本逐字同步（描边卡 16px/1px 14% 墨色描边/无阴影、药丸徽章 cx-chip/cx-tag/fx-badge 999px/650、统计数字 26px/750+标签 12px、壳 chrome 字重 650），页面侧修正卡内分区标题层级倒挂（「最近决策」「锚点时刻表」嵌套 h2 由 UA 默认 ~19.5px/700 收敛到 .fx-card > h2 同刻度 13.5px/600，计算样式钉防回退）。真机验收归用户：双页观感与家族一致性。

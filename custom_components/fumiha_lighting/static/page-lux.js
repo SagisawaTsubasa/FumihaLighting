@@ -150,17 +150,22 @@ class LuxBalancePage extends HTMLElement {
 
     const root = this.shadowRoot;
     root.innerHTML = "";
-    // Prefer the shell's versioned tokens (set before pages boot) or our own
-    // value from an earlier boot in this window; a foreign value (e.g. a
-    // retired lux/ANL page that booted first with its old-generation URL)
-    // is overwritten so kit.addTokens below cannot link stale tokens into
-    // this live panel (SR-BLUCIAN-133 R1 [1] sibling defect). Standalone
-    // mode falls back to our vendored copy.
-    if (
+    // Gate on the shell's criterion field (sole writer: the hub shell
+    // _boot — fumiha-hub.js: "pages must gate on shellTokensHref, never
+    // on tokensHref"): in the shell, re-assert the shell's canonical
+    // copy as the payload so kit.addTokens below links it
+    // (FX-BLUCIAN-132 R2 [1]). Standalone (no shell): claim the slot
+    // with our own URL, or overwrite a foreign value (e.g. a retired
+    // lux/ANL page that booted first with its old-generation URL) so it
+    // cannot feed kit.addTokens a stale URL (SR-BLUCIAN-133 R1 [1]).
+    if (window.FUMIHA.shellTokensHref) {
+      window.FUMIHA.tokensHref = window.FUMIHA.shellTokensHref;
+    } else if (
       !window.FUMIHA.tokensHref ||
       !window.FUMIHA.tokensHref.startsWith("/fumiha_lighting/")
-    )
+    ) {
       window.FUMIHA.tokensHref = LOCAL_TOKENS_HREF;
+    }
     kit.addTokens(root);
 
     this._lamp = kit.el("span", { class: "fx-lamp", title: "数据连接" });

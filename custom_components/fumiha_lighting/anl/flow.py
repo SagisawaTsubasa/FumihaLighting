@@ -223,6 +223,26 @@ def _settings_schema(defaults: dict) -> vol.Schema:
     return vol.Schema(schema)
 
 
+def first_virtual_light(hass, lights):
+    """灯集里第一个本集成生成的虚拟恒照度灯（F-064），无则 None。
+
+    注册表身份判据：platform==DOMAIN 且 domain=="light"。把自家虚拟灯再
+    选进灯组会让 ANL 直控与 lux 闭环抢同一盏灯——manager 侧不做静默过滤
+    （错误必须响）。V1.10.0 起向导灯具步与 GUI 改灯路径（web.py lights
+    分节）共用本函数：判据单一来源，防三入口漂移。
+    """
+    registry = er.async_get(hass)
+    for entity_id in lights:
+        reg_entry = registry.async_get(entity_id)
+        if (
+            reg_entry is not None
+            and reg_entry.platform == DOMAIN
+            and reg_entry.domain == "light"
+        ):
+            return entity_id
+    return None
+
+
 class _FlowMixin:
     """Shared step logic for the config and options flows."""
 
@@ -241,20 +261,10 @@ class _FlowMixin:
     def _virtual_light_in_pick(self, lights: list[str]) -> str | None:
         """灯集里第一个本集成生成的虚拟恒照度灯（F-064）。
 
-        注册表身份判据：platform==DOMAIN 且 domain=="light"。把自家虚拟灯
-        再选进灯组会让 ANL 直控与 lux 闭环抢同一盏灯——manager 侧不做
-        静默过滤（错误必须响），在灯具步就地拦截。返回 None 表示无虚拟灯。
+        判据在模块级 first_virtual_light（web 改灯路径共用同一份，
+        V1.10.0）。返回 None 表示无虚拟灯。
         """
-        registry = er.async_get(self.hass)
-        for entity_id in lights:
-            reg_entry = registry.async_get(entity_id)
-            if (
-                reg_entry is not None
-                and reg_entry.platform == DOMAIN
-                and reg_entry.domain == "light"
-            ):
-                return entity_id
-        return None
+        return first_virtual_light(self.hass, lights)
 
     async def _handle_lights_step(self, user_input, step_id):
         """Step 1: pick light entities."""

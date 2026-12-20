@@ -22,12 +22,15 @@ from homeassistant.components.http import (
     StaticPathConfig,
     require_admin,
 )
+from homeassistant.config_entries import SOURCE_USER, UnknownEntry
 from homeassistant.core import (
     EVENT_HOMEASSISTANT_STARTED,
     Event,
     HomeAssistant,
     callback,
 )
+from homeassistant.data_entry_flow import InvalidData
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.loader import async_get_loaded_integration
 from homeassistant.util import dt as dt_util
@@ -37,6 +40,7 @@ from .anl.config_schema import (
     _finite_number,
     limits_payload,
     validate_extras,
+    validate_lights,
     validate_overrides,
     validate_params,
     validate_times,
@@ -61,6 +65,7 @@ from .anl.const import (
     OVR_EXTRAS,
 )
 from .anl.const import DOMAIN as _  # noqa: F401 — 子包自证
+from .anl.flow import first_virtual_light
 from .anl.manager import (
     async_release_virtual_light,
     entry_effective_day_ci_lights,
@@ -68,6 +73,7 @@ from .anl.manager import (
 from .const import (
     API_BASE,
     BUS_EVENT_PAGE_CHANGED,
+    CONF_KIND,
     DOMAIN,
     KIND_ANL,
     KIND_LUX,
@@ -607,8 +613,41 @@ def _serialize_anl_manager(mgr, hass: HomeAssistant | None = None) -> dict:
     }
 
 
+def _anl_light_candidates(hass: HomeAssistant) -> list[dict]:
+    """全量 light 实体候选清单（V1.10.0 灯具弹窗/建组弹窗数据源，快照
+    顶层单点产出）。
+
+    遍历 entity registry 全量条目（wheel registry.py：BaseRegistryItems
+    是 UserDict，values() 直返底层 dict 视图；官方无 per-domain 全量遍历
+    helper，本地 filter 后排序）。排除：本集成虚拟灯（F-064，
+    platform==DOMAIN）、disabled_by、hidden_by（不可选实体不进候选面）。
+    名称 name → original_name → entity_id 兜底。
+    """
+    registry = er.async_get(hass)
+    out: list[dict] = []
+    for reg in registry.entities.values():
+        if reg.domain != "light" or reg.platform == DOMAIN:
+            continue
+        if reg.disabled_by is not None or reg.hidden_by is not None:
+            continue
+        out.append(
+            {
+                "entity_id": reg.entity_id,
+                "name": reg.name or reg.original_name or reg.entity_id,
+            }
+        )
+    out.sort(key=lambda c: c["entity_id"])
+    return out
+
+
 class AnlSnapshotView(HomeAssistantView):
-    """GET /api/fumiha_lighting/anl/snapshot — all managers in one payload."""
+    """GET /api/fumiha_lighting/anl/snapshot — all managers in one payload.
+
+    V1.10.0：顶层附 ``candidates``（全量可选 light 实体，与组无关的
+    全局面——灯具弹窗/建组弹窗共用，页面按快照轮询一并刷新）与
+    ``limits``（GUI 输入控件规格单一来源；建组弹窗无既有条目可 GET
+    config，表单范围/默认值从页面级载荷取）。
+    """
 
     url = f"{API_BASE}/anl/snapshot"
     name = "api:fumiha_lighting:anl_snapshot"
@@ -621,7 +660,13 @@ class AnlSnapshotView(HomeAssistantView):
         for mgr in _anl_managers(hass).values():
             payload.append(_serialize_anl_manager(mgr, hass))
         payload.sort(key=lambda m: m["title"])
-        return web.json_response({"managers": payload})
+        return web.json_response(
+            {
+                "managers": payload,
+                "candidates": _anl_light_candidates(hass),
+                "limits": limits_payload(),
+            }
+        )
 
 
 class AnlTriggerView(HomeAssistantView):
@@ -697,7 +742,8 @@ class AnlConfigView(HomeAssistantView):
         if not isinstance(patch, dict) or not patch:
             return _error(400, "patch 缺失或为空")
         unknown_sections = sorted(
-            set(patch) - {"times", "params", "extras", "overrides", "overrides_remove"}
+            set(patch)
+            - {"lights", "times", "params", "extras", "overrides", "overrides_remove"}
         )
         if unknown_sections:
             return _error(400, f"未知分节: {', '.join(unknown_sections)}")
@@ -721,6 +767,55 @@ class AnlConfigView(HomeAssistantView):
         old_ci_lights = entry_effective_day_ci_lights(merged)
         # ANL-F-106：跨字段校验门控的存量输入（day_enabled 改前值）。
         old_day_enabled = bool(merged.get(CONF_DAY_ENABLED))
+        # lights 分节落盘面（V1.10.0）：非 None 即「本次改灯」——灯集是
+        # data 键（unique_id 组成部分），落 data 并重绑 unique_id。坑 1：
+        # HA 2026.12.1 改 unique_id 撞名只打 ERROR 不拦
+        # （config_entries.py:2824-2836），预检必须本节自做。
+        new_lights: list[str] | None = None
+        new_uid: str | None = None
+        if "lights" in patch:
+            clean, err = validate_lights(patch["lights"])
+            if err is not None:
+                return _error(400, err)
+            # 存在性 + F-064 虚拟灯拒绝（判据与向导灯具步同一函数，坑 7）
+            for entity_id in clean:
+                reg_entry = er.async_get(hass).async_get(entity_id)
+                if reg_entry is None:
+                    return _error(400, f"未知灯具: {entity_id}")
+                if reg_entry.domain != "light":
+                    return _error(400, f"{entity_id} 不是灯具实体")
+            virtual = first_virtual_light(hass, clean)
+            if virtual is not None:
+                return _error(
+                    400,
+                    f"灯 {virtual} 是本集成生成的恒照度虚拟灯，"
+                    "不能选入夜灯组",
+                )
+            new_uid = "anl:" + ",".join(sorted(clean))
+            clash = hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, new_uid
+            )
+            if clash is not None and clash.entry_id != entry.entry_id:
+                return _error(
+                    400, f"该灯具集合已被其他条目使用（{clash.title}）"
+                )
+            new_lights = clean
+            merged[CONF_LIGHTS] = list(clean)
+            lights = set(clean)
+            # 裁剪（坑 4，_carry_gui_keys 同语义）：灯集收缩时 overrides/
+            # day_ci_lights ⊆ 新灯集。浅层重绑定不触碰原 dict（ANL-F-026
+            # 同型：400 路径不得半写既有条目）；下方 CI 归还差集链在
+            # merged 上吃新值——本节必须先于归还块执行
+            overrides_now = merged.get(CONF_OVERRIDES)
+            if isinstance(overrides_now, dict):
+                merged[CONF_OVERRIDES] = {
+                    k: v for k, v in overrides_now.items() if k in lights
+                }
+            ci_now = merged.get(CONF_DAY_CI_LIGHTS)
+            if isinstance(ci_now, list):
+                merged[CONF_DAY_CI_LIGHTS] = [
+                    e for e in ci_now if e in lights
+                ]
 
         if "times" in patch:
             clean, err = validate_times(patch["times"])
@@ -914,8 +1009,148 @@ class AnlConfigView(HomeAssistantView):
                     exclude_entry_id=entry.entry_id,
                     retry_on_calibrating=True,
                 )
-        hass.config_entries.async_update_entry(entry, options=merged)
+        if new_lights is not None:
+            # 坑 2：灯集落 data（unique_id 组成部分）+ 重绑 unique_id；
+            # options 全镜像语义保持（merged 含新灯集镜像，两侧一致）
+            hass.config_entries.async_update_entry(
+                entry,
+                data={**entry.data, CONF_LIGHTS: new_lights},
+                options=merged,
+                unique_id=new_uid,
+            )
+        else:
+            hass.config_entries.async_update_entry(entry, options=merged)
         return web.json_response({"ok": True, "pruned_override_extras": pruned})
+
+
+# GUI 建组错误文案映射：REST 面无 HA 流程翻译层，这里单点映射向导侧
+# reason / error base（未登记的键透传原文交前端展示，不静默吞）。
+_GROUP_ABORT_TEXT = {
+    "already_configured": "该灯具集合已被其他夜灯组条目使用",
+    "anl_unique_id_mismatch": "该灯具集合已被其他夜灯组条目使用",
+}
+_GROUP_FORM_ERROR_TEXT = {
+    "light_is_virtual": "所选灯具含本集成生成的恒照度虚拟灯，请改选真实灯具",
+    "no_lights": "请至少选择一盏灯",
+}
+
+
+class AnlGroupCreateView(HomeAssistantView):
+    """POST /api/fumiha_lighting/anl/group — GUI 建组（V1.10.0）。
+
+    服务端串原生向导 flow（kind → lights → times → params 四步，坑 6）：
+    校验逻辑零重实现——F-064 虚拟灯就地拦截、unique_id 查重 abort、过渡
+    派生全在向导内（坑 7）。create_entry 时 HA 内部构造条目并 setup
+    （config_entries.async_finish_flow），服务端只取 result["result"].
+    entry_id，勿自构 ConfigEntry。错误面（坑 5）：带 errors 的 form 弹回
+    （步内校验失败）或四步耗尽仍未完结 → async_abort 清 progress 后 400
+    透传 step_id+errors；abort（含 unique_id 冲突）→ HA 已自行移除
+    flow，400 透传 reason 勿再 abort；请求形状过不了向导 schema
+    （InvalidData）→ 400 + 清 progress。
+    """
+
+    url = f"{API_BASE}/anl/group"
+    name = "api:fumiha_lighting:anl_group_create"
+    requires_auth = True
+
+    @require_admin
+    async def post(self, request: web.Request) -> web.Response:
+        hass = request.app["hass"]
+        body = await _json_object(request)
+        if body is None:
+            return _error(400, "请求体不是合法 JSON 对象")
+        if (
+            not isinstance(body.get("lights"), list)
+            or not isinstance(body.get("times"), dict)
+            or not isinstance(body.get("params"), dict)
+        ):
+            return _error(
+                400, "需要 lights（列表）+ times（字典）+ params（字典）分节"
+            )
+        flows = hass.config_entries.flow
+        result = await flows.async_init(DOMAIN, context={"source": SOURCE_USER})
+        flow_id = result["flow_id"]
+        # 四步载荷：kind 判别 → 灯集 → 时间锚点 → 参数（与向导页序一致）
+        steps = (
+            {CONF_KIND: KIND_ANL},
+            {CONF_LIGHTS: body["lights"]},
+            body["times"],
+            body["params"],
+        )
+        for step_input in steps:
+            try:
+                result = await flows.async_configure(flow_id, step_input)
+            except InvalidData as err:
+                # schema 形状拒绝：flow 仍在 progress，清理后报 400
+                flows.async_abort(flow_id)
+                return _error(400, f"表单校验失败: {err}")
+            rtype = result.get("type")
+            if rtype == "create_entry":
+                created = result["result"]
+                return web.json_response(
+                    {"ok": True, "entry_id": created.entry_id}
+                )
+            if rtype == "abort":
+                # HA 在 abort/create 即移出 progress——这里再 abort 会
+                # UnknownFlow；reason 单点映射文案（未登记透传原文）
+                reason = result.get("reason")
+                return _error(
+                    400, _GROUP_ABORT_TEXT.get(reason, f"建组中止: {reason}")
+                )
+            if result.get("errors"):
+                break  # 带错误的 form：步内校验失败（虚拟灯/空灯集等）
+            # 无 errors 的 form = 向导正常翻页（推进态），继续喂下一步
+        flows.async_abort(flow_id)
+        errors = result.get("errors")
+        base = errors.get("base") if isinstance(errors, dict) else None
+        return web.json_response(
+            {
+                "ok": False,
+                "error": _GROUP_FORM_ERROR_TEXT.get(
+                    base, "建组未完成，请检查表单填写"
+                ),
+                "step_id": result.get("step_id"),
+                "errors": errors,
+            },
+            status=400,
+        )
+
+
+class AnlGroupDeleteView(HomeAssistantView):
+    """POST /api/fumiha_lighting/anl/group/delete — GUI 删组（V1.10.0）。
+
+    走原生 async_remove（unload→manager 清理→虚拟灯实体随条目删除，与
+    原生删条目行为一致，无额外归还动作，坑 8）。未知条目 404；并发双击
+    第二发在条目已删后命中 UnknownEntry——同样 404（错误必须响，不静默
+    装成功）。
+    """
+
+    url = f"{API_BASE}/anl/group/delete"
+    name = "api:fumiha_lighting:anl_group_delete"
+    requires_auth = True
+
+    @require_admin
+    async def post(self, request: web.Request) -> web.Response:
+        hass = request.app["hass"]
+        body = await _json_object(request)
+        if body is None:
+            return _error(400, "请求体不是合法 JSON 对象")
+        entry_id = _entry_id_of(body)
+        if entry_id is None:
+            return _error(400, "entry_id 需为字符串")
+        mgr = _anl_managers(hass).get(entry_id)
+        if mgr is None:
+            return _error(404, "未知条目")
+        try:
+            removed = await hass.config_entries.async_remove(entry_id)
+        except UnknownEntry:
+            return _error(404, "未知条目")
+        return web.json_response(
+            {
+                "ok": True,
+                "require_restart": bool(removed.get("require_restart")),
+            }
+        )
 
 
 # --------------------------------------------------------------------------
@@ -1055,6 +1290,8 @@ async def async_setup_web(hass: HomeAssistant) -> None:
         hass.http.register_view(AnlSnapshotView())
         hass.http.register_view(AnlTriggerView())
         hass.http.register_view(AnlConfigView())
+        hass.http.register_view(AnlGroupCreateView())
+        hass.http.register_view(AnlGroupDeleteView())
         flags["views"] = True
 
     if not flags.get("static"):

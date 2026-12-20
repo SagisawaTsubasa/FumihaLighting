@@ -21,7 +21,11 @@
  * direct real-light control. V1.6.0: the takeover list is per-light
  * (day_ci_lights). V1.6.1: the toggle moved into the per-light dialog;
  * the group dialog only keeps the group-level virtual light row (always
- * visible while day mode is on).
+ * visible while day mode is on). V1.10.0: the controlled light set is
+ * editable in place (per-group dialog over snapshot candidates), plus
+ * group create (server serializes the native wizard flow) and group
+ * delete (native entry remove) — candidates and form limits ride the
+ * snapshot payload.
  * ========================================================================== */
 
 const SELF_VER = new URL(import.meta.url).search;
@@ -29,6 +33,8 @@ const LOCAL_TOKENS_HREF = "/fumiha_lighting/tokens.css" + SELF_VER;
 const LOCAL_KIT_SRC = "/fumiha_lighting/kit.js" + SELF_VER;
 const SNAPSHOT_URL = "/api/fumiha_lighting/anl/snapshot";
 const CONFIG_URL = "/api/fumiha_lighting/anl/config";
+const GROUP_CREATE_URL = "/api/fumiha_lighting/anl/group";
+const GROUP_DELETE_URL = "/api/fumiha_lighting/anl/group/delete";
 const POLL_MS = 5000;
 
 const ANCHOR_OPTIONS = [
@@ -206,6 +212,11 @@ class AnlPage extends HTMLElement {
     this._failStreak = 0;
     this._dialogOpen = 0;
     this._pendingRender = false;
+    // V1.10.0：快照顶层候选清单/表单规格（灯具弹窗与建组弹窗共用；
+    // 卡片渲染不消费，故不入渲染指纹）
+    this._candidates = [];
+    this._limits = null;
+    this._confirmingDelete = false;
   }
 
   set hass(h) {
@@ -267,6 +278,9 @@ class AnlPage extends HTMLElement {
     this._confirmingTrigger = false;
     this._dialogOpen = 0;
     this._pendingRender = false;
+    this._candidates = [];
+    this._limits = null;
+    this._confirmingDelete = false;
 
     const root = this.shadowRoot;
     root.innerHTML = "";
@@ -322,6 +336,17 @@ class AnlPage extends HTMLElement {
       this._conn = "ok";
       this._lastOk = new Date();
       this._failStreak = 0;
+      // V1.10.0：候选清单与表单规格随快照现读（弹窗打开时取用；形状
+      // 漂移必须响——warn 后回落空候选，灯具弹窗有可见空态提示）
+      this._candidates = Array.isArray(payload.candidates)
+        ? payload.candidates
+        : [];
+      if (!Array.isArray(payload.candidates)) {
+        console.warn(
+          "[anl] snapshot 缺 candidates（服务端形状漂移），灯具候选为空"
+        );
+      }
+      this._limits = payload.limits || null;
     } catch (err) {
       if (!this.isConnected) return;
       this._conn = "err";
@@ -372,16 +397,42 @@ class AnlPage extends HTMLElement {
     const kit = window.FUMIHA.kit;
     if (!this._body) return;
     this._rendered = true;
+    // V1.10.0：页面头部新建入口（空态同样可用——GUI 自建组闭环）
+    const createRow = kit.el(
+      "div",
+      { class: "cx-status", style: { marginBottom: "10px" } },
+      kit.el("button", {
+        class: "cx-btn primary",
+        "data-action": "group-create",
+        text: "＋ 新建夜灯组",
+        title: "新建一条夜灯组配置（灯具 / 时间锚点 / 参数）",
+        onclick: () => {
+          // 构建期异常也要响（ANL-F-035 同款）：弹窗构建段抛错不能落成
+          // 无人接的 unhandled rejection（按钮看似坏了）
+          this._openCreateDialog().catch((e) =>
+            kit.ack(this.shadowRoot, {
+              ok: false,
+              label: "打开新建夜灯组",
+              reason: String(e && e.message ? e.message : e),
+            })
+          );
+        },
+      })
+    );
     if (!this._managers.length) {
       this._body.replaceChildren(
+        createRow,
         kit.el("div", {
           class: "fx-empty",
-          text: "尚无配置 — 先在集成里添加自动夜灯",
+          text: "尚无夜灯组 — 点上方按钮新建，或在集成里添加",
         })
       );
       return;
     }
-    this._body.replaceChildren(...this._managers.map((m) => this._managerCard(m)));
+    this._body.replaceChildren(
+      createRow,
+      ...this._managers.map((m) => this._managerCard(m))
+    );
   }
 
   /* ---- dialog scaffold -------------------------------------------------- */
@@ -482,30 +533,13 @@ class AnlPage extends HTMLElement {
     return payload;
   }
 
-  /* ---- global settings dialog ------------------------------------------ */
+  /* ---- shared dialog field helpers -------------------------------------- */
 
-  async _openSettingsDialog(m) {
-    let config;
-    let limits = null;
-    try {
-      const payload = await this._fetchConfig(m.entry_id);
-      config = payload.config;
-      limits = payload.limits || null;
-    } catch (e) {
-      window.FUMIHA.kit.ack(this.shadowRoot, {
-        ok: false,
-        label: "读取设置",
-        reason: String(e && e.message ? e.message : e),
-      });
-      return;
-    }
+  /* 弹窗表单控件工厂（V1.10.0 自全局设置弹窗提取）：全局设置与建组弹窗
+   * 共用同一套 helper——绑定的 inputs/rows 注册表由调用方持有（弹窗生命
+   * 周期私有）。label 随绑定记录（ANL-F-034）：保存时空值以字段名报错。 */
+  _makeFieldHelpers(limits, inputs, rows) {
     const kit = window.FUMIHA.kit;
-    const inputs = {};
-    // 行引用注册表（V1.5.0 条件显隐）：key → dlgRow 行元素，单一同步函数
-    // 按条件切 display；行容器打 data-anl-row 供测试/排查定位
-    const rows = {};
-
-    // label 随绑定记录（ANL-F-034）：保存时空值以字段名报错，不再静默跳过
     const bind = (key, el, read, label) => {
       inputs[key] = { el, read: read || (() => el.value), label };
     };
@@ -566,6 +600,34 @@ class AnlPage extends HTMLElement {
       rows[key] = dlgRow(label, inp, help);
       return rows[key];
     };
+    return { bind, selInput, timeInput, numField, checkInput, textInput };
+  }
+
+  /* ---- global settings dialog ------------------------------------------ */
+
+  async _openSettingsDialog(m) {
+    let config;
+    let limits = null;
+    try {
+      const payload = await this._fetchConfig(m.entry_id);
+      config = payload.config;
+      limits = payload.limits || null;
+    } catch (e) {
+      window.FUMIHA.kit.ack(this.shadowRoot, {
+        ok: false,
+        label: "读取设置",
+        reason: String(e && e.message ? e.message : e),
+      });
+      return;
+    }
+    const kit = window.FUMIHA.kit;
+    const inputs = {};
+    // 行引用注册表（V1.5.0 条件显隐）：key → dlgRow 行元素，单一同步函数
+    // 按条件切 display；行容器打 data-anl-row 供测试/排查定位
+    const rows = {};
+    // 表单控件工厂（V1.10.0 提取）：与建组弹窗共用同一套 helper
+    const { selInput, timeInput, numField, checkInput, textInput } =
+      this._makeFieldHelpers(limits, inputs, rows);
 
     /* 额外时段动态行 */
     const extrasRows = [];
@@ -1056,6 +1118,192 @@ class AnlPage extends HTMLElement {
     );
   }
 
+  /* ---- group lights dialog (V1.10.0) ------------------------------------ */
+
+  async _openLightsDialog(m) {
+    const kit = window.FUMIHA.kit;
+    const current = new Set((m.lights || []).map((lt) => lt.entity_id));
+    const candidates = this._candidates || [];
+    // 多选清单（当前灯集预勾）：候选与勾选态都以 entity_id 为身份键
+    const picks = candidates.map((c) => {
+      const cb = kit.el("input", {
+        type: "checkbox",
+        "data-anl-candidate": c.entity_id,
+        ...(current.has(c.entity_id) ? { checked: true } : {}),
+      });
+      return {
+        c,
+        cb,
+        row: dlgRow(c.name || c.entity_id, cb, c.entity_id),
+      };
+    });
+    await this._openDialog(
+      m.title + " — 灯具",
+      [
+        dlgSection(
+          "本组控制的灯具（勾选即入组，至少一盏）",
+          picks.length
+            ? picks.map((p) => p.row)
+            : [
+                kit.el("div", {
+                  class: "cx-note",
+                  text: "候选清单为空（服务端未下发 candidates）",
+                }),
+              ]
+        ),
+      ],
+      async () => {
+        const lights = picks
+          .filter((p) => p.cb.checked)
+          .map((p) => p.c.entity_id);
+        if (!lights.length) {
+          throw new Error("至少保留一盏灯（夜灯组不能为空）");
+        }
+        const changed =
+          lights.length !== current.size || lights.some((e) => !current.has(e));
+        if (!changed) {
+          throw new Error("没有改任何勾选");
+        }
+        await kit.api(this._hass).post(CONFIG_URL, {
+          entry_id: m.entry_id,
+          patch: { lights },
+        });
+        kit.ack(this.shadowRoot, { ok: true, label: "灯具已更新，正在应用" });
+      },
+      "保存灯具"
+    );
+  }
+
+  /* ---- group create dialog (V1.10.0) ------------------------------------ */
+
+  async _openCreateDialog() {
+    const kit = window.FUMIHA.kit;
+    const limits = this._limits;
+    const inputs = {};
+    const rows = {};
+    const { selInput, timeInput, numField, checkInput, textInput } =
+      this._makeFieldHelpers(limits, inputs, rows);
+    // 表单默认值（服务端 limits_payload 单一来源，与向导选择器 default
+    // 同值；缺失回落内置向导默认并响——不静默）
+    let enumDefaults = limits && limits.enum_defaults;
+    let timeDefaults = limits && limits.times_time;
+    if (!enumDefaults) {
+      console.warn("[anl] limits.enum_defaults 缺失，回落内置锚点默认");
+      enumDefaults = { start_mode: "sunset", end_mode: "sunrise" };
+    }
+    if (!timeDefaults) {
+      console.warn("[anl] limits.times_time 缺失，回落内置时间默认");
+      timeDefaults = { trigger_time: "22:00:00", end_time: "06:00:00" };
+    }
+    const candidates = this._candidates || [];
+    const picks = candidates.map((c) => {
+      const cb = kit.el("input", {
+        type: "checkbox",
+        "data-anl-candidate": c.entity_id,
+      });
+      return { c, cb, row: dlgRow(c.name || c.entity_id, cb, c.entity_id) };
+    });
+    // 与全局设置弹窗同构的三节表单（服务端串原生向导 flow，页序一致）
+    const body = [
+      dlgSection(
+        "灯具（至少一盏）",
+        picks.length
+          ? picks.map((p) => p.row)
+          : [
+              kit.el("div", {
+                class: "cx-note",
+                text: "候选清单为空（服务端未下发 candidates）",
+              }),
+            ]
+      ),
+      dlgSection("时间锚点", [
+        selInput("start_mode", enumDefaults.start_mode),
+        timeInput("trigger_time", timeDefaults.trigger_time, "夜间开始固定时间"),
+        numField("times", "start_offset", null, "夜间开始偏移"),
+        selInput("end_mode", enumDefaults.end_mode),
+        timeInput("end_time", timeDefaults.end_time, "夜间结束固定时间"),
+        numField("times", "end_offset", null, "夜间结束偏移"),
+        textInput("sun_entity", "sun.sun", "日出日落实体"),
+        numField("times", "start_transition", null, "入夜过渡时长"),
+        numField("times", "end_transition", null, "天亮过渡时长"),
+        numField("times", "transition_interval", null, "过渡步进间隔"),
+      ]),
+      dlgSection("时段参数", [
+        checkInput("day_enabled", false, "启用日间模式"),
+        numField("params", "brightness", null, "夜间亮度"),
+        numField("params", "color_temp_kelvin", null, "夜间色温"),
+        numField("params", "day_brightness", null, "日间亮度"),
+        numField("params", "day_color_temp_kelvin", null, "日间色温"),
+        numField("params", "tolerance_brightness", null, "亮度容差"),
+        numField("params", "tolerance_kelvin", null, "色温容差"),
+        numField("params", "verify_delay", null, "验证延迟"),
+        numField("params", "settle_delay", null, "开灯稳定延迟"),
+        checkInput("turn_on_listen", true, "开灯时自动应用"),
+        checkInput("only_when_on", false, "仅调整已开启的灯"),
+        checkInput("respect_manual", true, "尊重手动调节"),
+      ]),
+    ];
+    await this._openDialog(
+      "新建夜灯组",
+      body,
+      async () => {
+        const lights = picks
+          .filter((p) => p.cb.checked)
+          .map((p) => p.c.entity_id);
+        if (!lights.length) {
+          throw new Error("请至少勾选一盏灯");
+        }
+        const times = {};
+        const params = {};
+        // 空值显式报错（ANL-F-034 同语义）：清空字段保存却报「已创建」
+        // 是静默无操作，错误必须在弹窗 err 行可见
+        const pick = (obj, key) => {
+          const field = inputs[key];
+          const v = field.read();
+          if (v === null || v === undefined || v === "") {
+            throw new Error((field.label || key) + " 不能为空");
+          }
+          obj[key] = v;
+        };
+        ["start_mode", "end_mode"].forEach((k) => pick(times, k));
+        [
+          "start_offset",
+          "end_offset",
+          "start_transition",
+          "end_transition",
+          "transition_interval",
+        ].forEach((k) => pick(times, k));
+        times.trigger_time = toHms(inputs.trigger_time.el.value, "夜间开始固定时间");
+        times.end_time = toHms(inputs.end_time.el.value, "夜间结束固定时间");
+        if (!inputs.sun_entity.el.value.trim()) {
+          throw new Error("日出日落实体 不能为空");
+        }
+        times.sun_entity = inputs.sun_entity.el.value.trim();
+        [
+          "day_enabled",
+          "brightness",
+          "color_temp_kelvin",
+          "day_brightness",
+          "day_color_temp_kelvin",
+          "tolerance_brightness",
+          "tolerance_kelvin",
+          "verify_delay",
+          "settle_delay",
+          "turn_on_listen",
+          "only_when_on",
+          "respect_manual",
+        ].forEach((k) => pick(params, k));
+        await kit.api(this._hass).post(GROUP_CREATE_URL, {
+          lights,
+          times,
+          params,
+        });
+        kit.ack(this.shadowRoot, { ok: true, label: "夜灯组已创建，正在应用" });
+      },
+      "创建"
+    );
+  }
+
   /* ---- cards ------------------------------------------------------------ */
 
   _managerCard(m) {
@@ -1093,6 +1341,21 @@ class AnlPage extends HTMLElement {
         },
       }),
       kit.el("button", {
+        class: "cx-btn",
+        "data-action": "lights",
+        text: "灯具",
+        title: "增减本组控制的灯具（改灯会同步重绑组身份）",
+        onclick: () => {
+          this._openLightsDialog(m).catch((e) =>
+            kit.ack(this.shadowRoot, {
+              ok: false,
+              label: "打开灯具管理",
+              reason: String(e && e.message ? e.message : e),
+            })
+          );
+        },
+      }),
+      kit.el("button", {
         class: "cx-btn primary",
         "data-action": "trigger",
         // The service triggers EVERY entry (no target schema) — the label
@@ -1120,6 +1383,41 @@ class AnlPage extends HTMLElement {
             });
           } finally {
             this._confirmingTrigger = false;
+          }
+        },
+      }),
+      kit.el("button", {
+        class: "cx-btn danger",
+        "data-action": "group-delete",
+        text: "删除",
+        title: "删除本夜灯组条目（不可恢复；组内灯具本身不受影响）",
+        onclick: async () => {
+          if (this._confirmingDelete) return;
+          this._confirmingDelete = true;
+          try {
+            // FL-UX-03 同判据：不可恢复的破坏性动作先确认
+            const yes = await kit.confirmDialog(this.shadowRoot, {
+              title: "删除夜灯组",
+              text:
+                "将删除条目「" +
+                m.title +
+                "」及其运行状态（组内灯具本身不受影响）。执行？",
+              confirmLabel: "删除",
+              danger: true,
+            });
+            if (!yes) return;
+            await kit.api(this._hass).post(GROUP_DELETE_URL, {
+              entry_id: m.entry_id,
+            });
+            kit.ack(this.shadowRoot, { ok: true, label: "夜灯组已删除" });
+          } catch (err) {
+            kit.ack(this.shadowRoot, {
+              ok: false,
+              label: "删除夜灯组",
+              reason: String(err && err.message ? err.message : err),
+            });
+          } finally {
+            this._confirmingDelete = false;
           }
         },
       }),

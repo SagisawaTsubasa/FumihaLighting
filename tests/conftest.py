@@ -59,6 +59,11 @@ class AbortFlowStub(Exception):
         self.reason = reason
 
 
+class _UnknownEntry(Exception):
+    """HA UnknownEntry 桩：async_remove 对不存在 entry_id 抛出
+    （wheel config_entries.py:259；桩只保异常身份与消息）。"""
+
+
 class _ConfigFlowBase:
     """Base providing the flow helpers config_flow.py calls."""
 
@@ -220,7 +225,24 @@ _ha_module(
         {"__init__": lambda self, config_entry=None: _ConfigFlowBase.__init__(self)},
     ),
     SOURCE_RECONFIGURE="reconfigure",
+    SOURCE_USER="user",
+    UnknownEntry=_UnknownEntry,
 )
+
+
+class _InvalidData(Exception):
+    """HA InvalidData 桩（data_entry_flow.py:130，real=probatio.Invalid 子类）。
+
+    桩不依赖 probatio（本环境未装）：只保异常面与 schema_errors 属性——
+    web 建组视图的 except InvalidData 分支与 400 清理面在桩环境可测。
+    """
+
+    def __init__(self, message, schema_errors=None):
+        super().__init__(message)
+        self.schema_errors = schema_errors or {}
+
+
+_ha_module("homeassistant.data_entry_flow", InvalidData=_InvalidData)
 _ha_module(
     "homeassistant.const",
     ATTR_ENTITY_ID="entity_id",
@@ -347,6 +369,12 @@ class _EntityRegistryStub:
         self._entries_for: dict = {}
         self._entities: dict = {}
 
+    @property
+    def entities(self):
+        # wheel registry.py：EntityRegistryItems 是 UserDict（values() 直返
+        # 底层 dict 视图）——桩直接给 plain dict，全量遍历语义一致
+        return self._entities
+
     def async_get(self, entity_id):
         return self._entities.get(entity_id)
 
@@ -383,6 +411,34 @@ def seed_light_zone(
             domain="light",
         )
     ]
+
+
+def seed_registry_entity(
+    entity_id: str,
+    *,
+    domain: str = "light",
+    platform: str = "hue",
+    disabled_by=None,
+    hidden_by=None,
+    name=None,
+    original_name=None,
+):
+    """测试桩：向注册表塞一条实体条目（V1.10.0 candidates/改灯存在性用）。
+
+    属性面 = web 候选遍历消费的字段全集（entity_id/domain/platform/
+    disabled_by/hidden_by/name/original_name，wheel RegistryEntry:264 起）。
+    """
+    entry = _types.SimpleNamespace(
+        entity_id=entity_id,
+        domain=domain,
+        platform=platform,
+        disabled_by=disabled_by,
+        hidden_by=hidden_by,
+        name=name,
+        original_name=original_name,
+    )
+    _ENTITY_REGISTRY._entities[entity_id] = entry
+    return entry
 
 
 def _async_entries_for_config_entry(registry, entry_id):
@@ -423,6 +479,162 @@ _ha_module(
         "frontend_panels", {}
     ).pop(path, None),
 )
+
+
+class _UnknownFlow(Exception):
+    """HA UnknownFlow 桩：flow 桩对不在 progress 的 flow_id 抛出——web 层
+    cleanup 只允许在 flow 仍在 progress 时调用（真源 async_abort 同款）。"""
+
+
+class _FlowManagerStub:
+    """hass.config_entries.flow 桩（V1.10.0 GUI 建组串 flow 用）。
+
+    语义对齐 wheel data_entry_flow.py：async_init 建 handler 流并跑首步
+    （config_entries.py:2009 flow.init_step=context["source"]，form 留
+    progress）；async_configure 按 cur_step.step_id 分派真 handler 方法
+    （AbortFlowStub 异常转 abort result，对齐 _abort_flow_result；form 留
+    progress、abort/create_entry 移出 progress）；async_abort 从 progress
+    移除，对已完结 flow 再 abort 抛 _UnknownFlow。create_entry 结果补 HA
+    manager 侧动作：fabricate 条目桩入 entries 桶并注入 result["result"]
+    （wheel config_entries.py:1960+——服务端视图只读 entry_id，勿自构
+    条目）。conflict_uid=True 给新建 flow 注入 _conflict_uid（unique_id
+    冲突 abort 路径）；fail_next_configure 注入 InvalidData（schema 形状
+    拒绝面）。
+    """
+
+    def __init__(self, config_entries):
+        self._ce = config_entries
+        self._progress: dict = {}
+        self._seq = 0
+        self.aborted: list = []
+        self.conflict_uid = False
+        self.fail_next_configure: Exception | None = None
+
+    def in_progress(self) -> list:
+        return list(self._progress)
+
+    async def async_init(self, handler, context=None, data=None):
+        if not context or "source" not in context:
+            raise KeyError("Context not set or doesn't have a source set")
+        from custom_components.fumiha_lighting.config_flow import (
+            FumihaLightingConfigFlow,
+        )
+
+        flow = FumihaLightingConfigFlow()
+        flow.hass = self._ce.hass
+        flow.init_step = context["source"]
+        flow.flow_id = f"flow-{self._seq}"
+        self._seq += 1
+        if self.conflict_uid:
+            flow._conflict_uid = True
+        return await self._handle_step(flow, flow.init_step, None)
+
+    async def _handle_step(self, flow, step_id, user_input):
+        try:
+            result = await getattr(flow, f"async_step_{step_id}")(user_input)
+        except AbortFlowStub as err:
+            # wheel data_entry_flow._abort_flow_result：AbortFlow 转 abort
+            # result 并完结（flow 已移出 progress，调用方勿再 abort）
+            result = {"type": "abort", "reason": err.reason}
+        result.setdefault("flow_id", flow.flow_id)
+        if result["type"] == "form":
+            flow.cur_step = result
+            self._progress[flow.flow_id] = flow
+        else:
+            if result["type"] == "create_entry":
+                result["result"] = self._ce.fabricate_entry(flow, result)
+            self._progress.pop(flow.flow_id, None)
+        return result
+
+    async def async_configure(self, flow_id, user_input=None):
+        flow = self._progress.get(flow_id)
+        if flow is None:
+            raise _UnknownFlow(flow_id)
+        if self.fail_next_configure is not None:
+            err, self.fail_next_configure = self.fail_next_configure, None
+            raise err
+        return await self._handle_step(flow, flow.cur_step["step_id"], user_input)
+
+    def async_abort(self, flow_id):
+        if flow_id not in self._progress:
+            raise _UnknownFlow(flow_id)
+        self._progress.pop(flow_id)
+        self.aborted.append(flow_id)
+
+
+class ConfigEntriesStub:
+    """hass.config_entries 桩（V1.10.0 建组/删组面）。
+
+    语义对齐 wheel config_entries.py：async_entry_for_domain_unique_id 按
+    (domain, unique_id) 反查（:2386）；async_remove 弹出条目并返回
+    {"require_restart": bool}（:2407，桩恒 False），对不存在 entry_id 抛
+    UnknownEntry（:2323 async_get_known_entry 同款）；async_update_entry
+    记录调用并真实写回 data/options/unique_id（FL-F-011 教训：只记录不
+    写回的桩会让顺序依赖用例失真）。updates/removed 供断言。
+    """
+
+    def __init__(self, hass, entries=()):
+        self.hass = hass
+        self._entries: dict = {}
+        self._seq = 0
+        self.flow = _FlowManagerStub(self)
+        self.updates: list = []
+        self.removed: list = []
+        for entry in entries:
+            self._entries[entry.entry_id] = entry
+
+    def add(self, entry) -> None:
+        self._entries[entry.entry_id] = entry
+
+    def get(self, entry_id):
+        return self._entries.get(entry_id)
+
+    def async_entries(self, domain=None):
+        return [
+            e
+            for e in self._entries.values()
+            if domain is None or getattr(e, "domain", None) == domain
+        ]
+
+    def async_entry_for_domain_unique_id(self, domain, unique_id):
+        for e in self._entries.values():
+            if getattr(e, "domain", None) == domain and e.unique_id == unique_id:
+                return e
+        return None
+
+    async def async_remove(self, entry_id):
+        entry = self._entries.pop(entry_id, None)
+        if entry is None:
+            raise _UnknownEntry(entry_id)
+        self.removed.append(entry_id)
+        return {"require_restart": False}
+
+    def async_update_entry(self, entry, **kw):
+        if "options" in kw:
+            entry.options = kw["options"]
+        if "data" in kw:
+            entry.data = kw["data"]
+        if "unique_id" in kw:
+            entry.unique_id = kw["unique_id"]
+        self.updates.append((entry, kw))
+        return True
+
+    def fabricate_entry(self, flow, result):
+        """create_entry 的 manager 侧动作（桩版）：条目桩入桶、注
+        result["result"]（真源 config_entries.py:1960+）。"""
+        entry = _types.SimpleNamespace(
+            entry_id=f"entry-new-{self._seq}",
+            title=result.get("title", ""),
+            data=dict(result.get("data") or {}),
+            options={},
+            unique_id=flow.unique_id,
+            disabled_by=None,
+            state=ConfigEntryState.LOADED,
+            domain="fumiha_lighting",
+        )
+        self._seq += 1
+        self._entries[entry.entry_id] = entry
+        return entry
 
 
 class _StaticPathConfig:

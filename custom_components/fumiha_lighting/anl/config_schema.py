@@ -20,6 +20,8 @@ from datetime import time as _dt_time
 
 from .const import (
     ANCHOR_MODES,
+    ANCHOR_SUNRISE,
+    ANCHOR_SUNSET,
     CONF_BRIGHTNESS,
     CONF_COLOR_TEMP_KELVIN,
     CONF_DAY_BRIGHTNESS,
@@ -458,8 +460,36 @@ def validate_overrides(
     return clean, None
 
 
+def validate_lights(payload) -> tuple[list | None, str | None]:
+    """灯集分节（GUI 改灯，V1.10.0）：非空、字符串、无重复。
+
+    纯逻辑件（与 _day_ci_lights_check 同族）：存在性/F-064 虚拟灯身份/
+    unique_id 撞名按 schema/web 分工留 web 层（本模块不 import HA）。空
+    灯集拒绝——夜灯组至少控制一盏灯（向导 no_lights 同语义）。
+    """
+    if not isinstance(payload, list) or any(
+        not isinstance(e, str) for e in payload
+    ):
+        return None, "lights 需为实体 ID 字符串列表"
+    cleaned: list[str] = []
+    for raw in payload:
+        entity = raw.strip()
+        if not entity:
+            return None, "lights 含空实体 ID"
+        if entity in cleaned:
+            return None, f"lights 含重复实体: {entity}"
+        cleaned.append(entity)
+    if not cleaned:
+        return None, "lights 需至少一盏灯"
+    return cleaned, None
+
+
 def limits_payload() -> dict:
-    """GET 响应的 limits 面：GUI 输入控件的 min/max/step 单一来源。"""
+    """GET 响应的 limits 面：GUI 输入控件的 min/max/step 单一来源。
+
+    V1.10.0 补两键：建组弹窗的表单默认值（固定时间与锚点枚举的向导
+    默认，flow.py 选择器 default 同值）——前端不硬编码向导默认。
+    """
 
     def _num(specs: dict) -> dict:
         return {
@@ -472,5 +502,10 @@ def limits_payload() -> dict:
         "params": _num(PARAMS_NUMERIC),
         "extras": _num(EXTRA_NUMERIC),
         "enums": {key: list(values) for key, values in TIMES_ENUM.items()},
+        "times_time": dict(TIMES_TIME),
+        "enum_defaults": {
+            CONF_START_MODE: ANCHOR_SUNSET,
+            CONF_END_MODE: ANCHOR_SUNRISE,
+        },
         "max_extras": MAX_EXTRA_PERIODS,
     }

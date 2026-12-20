@@ -1516,7 +1516,8 @@ def test_setup_web_idempotent():
     hass = FakeHass()
     run(web.async_setup_web(hass))
     run(web.async_setup_web(hass))
-    assert len(hass.http.views) == 8
+    # V1.10.0：+AnlGroupCreateView/AnlGroupDeleteView（GUI 建组/删组）
+    assert len(hass.http.views) == 10
     assert len(hass.http.static) == 1
     assert hass.http.static[0].url_path == web.URL_BASE
 

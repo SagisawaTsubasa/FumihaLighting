@@ -289,6 +289,21 @@
             && path.indexOf("/api/fumiha_lighting/lux/calibrate/cancel") === 0) {
           return new Response(JSON.stringify({ ok: true, cancelled: false }), { status: 200 });
         }
+        // V1.10.0 R1-fix L2 夹具开关：?groupfail=1 / ?deletefail=1 模拟
+        // 服务端 400（错误透传断言面）；置于成功分支之前防前缀吞并
+        if (params.has("groupfail")
+            && path.indexOf("/api/fumiha_lighting/anl/group") === 0
+            && path.indexOf("/api/fumiha_lighting/anl/group/delete") !== 0) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "模拟：建组校验失败" }),
+            { status: 400 });
+        }
+        if (params.has("deletefail")
+            && path.indexOf("/api/fumiha_lighting/anl/group/delete") === 0) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "模拟：删组失败" }),
+            { status: 400 });
+        }
         // V1.10.0 建组/删组 REST 契约（web.AnlGroupCreateView/DeleteView）：
         // delete 前缀先判（group 是 delete 的前缀）
         if (path.indexOf("/api/fumiha_lighting/anl/group/delete") === 0) {

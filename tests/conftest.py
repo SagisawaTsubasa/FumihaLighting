@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any as _Any
 
 import pytest as _pytest
+import voluptuous as vol
 
 Any = _Any  # 桩记录列表的注解用
 
@@ -69,6 +70,10 @@ class _ConfigFlowBase:
 
     # 真 HA 由 flow manager 注入 flow.source；子类 __init__ 可能不调本基类
     # （根 config_flow 只初始化 anl 半边），类属性兜底，测试按需覆盖实例属性
+    # shortcut: 桩基类 source 仍是类属性而非 context 派生 property（wheel
+    # data_entry_flow.py:707-709 实态是后者；本桩 async_init 已挂 flow.context，
+    # 派生链材料就位），集成出现第二个 self.source 消费点或复验触及
+    # reconfigure 流 source 语义时升级
     source = "user"
 
     def __init_subclass__(cls, **kwargs):
@@ -165,7 +170,11 @@ class _Selector:
         pass
 
     def __call__(self, *args, **kwargs):
-        return None  # 可调用：让 voluptuous 把桩实例当作普通 validator 编译
+        # 可调用：让 voluptuous 把桩实例当作普通 validator 编译；透传原值
+        # （identity）——_FlowManagerStub 真 schema 校验（R1-fix）的校验产物
+        # 回填 handler，返回 None 会把所有 selector 字段值炸成 None，透传
+        # 才是「selector 校验合法值原样通过」的桩语义
+        return args[0] if args else None
 
 
 class _SelectorMode:
@@ -498,8 +507,9 @@ class _FlowManagerStub:
     manager 侧动作：fabricate 条目桩入 entries 桶并注入 result["result"]
     （wheel config_entries.py:1960+——服务端视图只读 entry_id，勿自构
     条目）。conflict_uid=True 给新建 flow 注入 _conflict_uid（unique_id
-    冲突 abort 路径）；fail_next_configure 注入 InvalidData（schema 形状
-    拒绝面）。
+    冲突 abort 路径）；fail_next_configure 注入 InvalidData（注入测试面）；
+    async_configure 对 cur_step.data_schema 跑真 voluptuous 校验
+    （R1-fix：vol.Invalid → InvalidData，校验产物回填 handler）。
     """
 
     def __init__(self, config_entries):
@@ -523,6 +533,11 @@ class _FlowManagerStub:
         flow = FumihaLightingConfigFlow()
         flow.hass = self._ce.hass
         flow.init_step = context["source"]
+        # wheel config_entries.py:1751/1753：flow.handler/context 由 flow
+        # manager 注入（source property 从 context 派生，
+        # data_entry_flow.py:707-709）——挂上后派生链材料就位
+        flow.handler = handler
+        flow.context = context
         flow.flow_id = f"flow-{self._seq}"
         self._seq += 1
         if self.conflict_uid:
@@ -553,6 +568,15 @@ class _FlowManagerStub:
         if self.fail_next_configure is not None:
             err, self.fail_next_configure = self.fail_next_configure, None
             raise err
+        # 真 schema 校验（wheel data_entry_flow.py:399-426）：schema 在场且
+        # user_input 非 None 时校验，vol.Invalid → InvalidData；校验产物
+        # （键集过滤 + Required 默认值填充）替换原始输入喂 handler
+        data_schema = flow.cur_step.get("data_schema")
+        if data_schema is not None and user_input is not None:
+            try:
+                user_input = data_schema(user_input)
+            except vol.Invalid as err:
+                raise _InvalidData("Schema validation failed") from err
         return await self._handle_step(flow, flow.cur_step["step_id"], user_input)
 
     def async_abort(self, flow_id):

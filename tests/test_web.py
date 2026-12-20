@@ -665,9 +665,15 @@ def _recording_hass():
 
     def _update(entry, **kw):
         # 真实写回（options），连续 POST 才能看到前次结果（FL-F-011 同款教训：
-        # 只记录不写回的桩会让顺序依赖用例失真）
+        # 只记录不写回的桩会让顺序依赖用例失真）。R1-fix 三面对齐真 HA
+        # _async_update_entry（wheel config_entries.py:2845/2863-2869）——
+        # 键不在 kw 即不动（Undefined 哨兵语义），unique_id 显式 None 照写
         if "options" in kw:
             entry.options = kw["options"]
+        if "data" in kw:
+            entry.data = kw["data"]
+        if "unique_id" in kw:
+            entry.unique_id = kw["unique_id"]
         recorded.append((entry, kw))
         return True
 

@@ -2196,6 +2196,514 @@ def run_checks(browser, base: str) -> None:
         )
     page3c.close()
 
+    # ---- V1.10.0 灯组管理 L2（ANL-F-188）：灯具弹窗/建组弹窗/删除 -----------
+    page13 = browser.new_page(viewport={"width": 1280, "height": 900})
+    page13.goto(base + "/")
+    page13.evaluate("() => { location.hash = 'pn=anl.main'; }")
+    wait_page_dom(page13, '[data-manager="anl1"]')
+
+    # 用例 1：灯具弹窗打开即预勾（组内三灯勾、组外 study 未勾——夹具契约）
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const card = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-manager="anl1"]');
+            if (card) {
+              const btn = card.querySelector('[data-action="lights"]');
+              if (btn) { btn.click(); return true; }
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.querySelector('[data-anl-candidate]')) return true;
+          }
+          return false;
+        }""",
+        timeout=9000,
+    )
+    picks = page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.querySelector('[data-anl-candidate]')) {
+              const out = {};
+              for (const cb of d.querySelectorAll('[data-anl-candidate]'))
+                out[cb.getAttribute('data-anl-candidate')] = cb.checked;
+              return out;
+            }
+          }
+          return null;
+        }"""
+    )
+    check(
+        "anl lights dialog: opens with current lights pre-checked",
+        picks == {
+            "light.bedroom": True,
+            "light.hallway": True,
+            "light.balcony": True,
+            "light.study": False,
+        },
+        str(picks),
+    )
+
+    # 用例 2：勾上组外 study → 保存 → POST patch.lights 四灯
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.querySelector('[data-anl-candidate]')) {
+              d.querySelector('[data-anl-candidate="light.study"]').checked = true;
+              [...d.querySelectorAll('button')].find(
+                (x) => x.textContent === '保存灯具').click();
+              return true;
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => {
+          const post = (window.__servicePosts || []).find(
+            (p) => p.path === '/api/fumiha_lighting/anl/config');
+          if (!post) return false;
+          const lights = JSON.parse(post.body).patch
+            && JSON.parse(post.body).patch.lights;
+          return Array.isArray(lights) && lights.length === 4;
+        }""",
+        timeout=4000,
+    )
+    lights_post = page13.evaluate(
+        """() => {
+          const post = (window.__servicePosts || []).find(
+            (p) => p.path === '/api/fumiha_lighting/anl/config');
+          return JSON.parse(post.body);
+        }"""
+    )
+    check(
+        "anl lights dialog: save POSTs patch.lights with all four picks",
+        lights_post.get("entry_id") == "anl1"
+        and lights_post["patch"]["lights"] == [
+            "light.bedroom", "light.hallway", "light.balcony", "light.study",
+        ],
+        str(lights_post)[:200],
+    )
+
+    # 用例 3：全部取消 → 保存 → err 行响亮报错且零 POST（ANL-F-034 同语义）
+    posts_before = page13.evaluate("() => (window.__servicePosts || []).length")
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const card = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-manager="anl1"]');
+            if (card) {
+              const btn = card.querySelector('[data-action="lights"]');
+              if (btn) { btn.click(); return true; }
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.querySelector('[data-anl-candidate]')) return true;
+          }
+          return false;
+        }""",
+        timeout=9000,
+    )
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.querySelector('[data-anl-candidate]')) {
+              for (const cb of d.querySelectorAll('[data-anl-candidate]'))
+                cb.checked = false;
+              [...d.querySelectorAll('button')].find(
+                (x) => x.textContent === '保存灯具').click();
+              return true;
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d) {
+              const err = d.querySelector('.fx-error');
+              if (err && err.style.display !== 'none'
+                  && err.textContent.includes('至少保留一盏灯')) return true;
+            }
+          }
+          return false;
+        }""",
+        timeout=4000,
+    )
+    posts_after = page13.evaluate("() => (window.__servicePosts || []).length")
+    check(
+        "anl lights dialog: empty selection errors loudly, no POST",
+        posts_after == posts_before,
+    )
+    page13.evaluate(CANCEL_DIALOG_JS)
+    page13.wait_for_timeout(200)
+
+    # 用例 4：建组弹窗默认值 + POST 体三分节键集（向导同构，键集漂移防线）
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const btn = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-action="group-create"]');
+            if (btn) { btn.click(); return true; }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('新建夜灯组')) return true;
+          }
+          return false;
+        }""",
+        timeout=9000,
+    )
+    defaults = page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('新建夜灯组')) {
+              const bools = [...d.querySelectorAll(
+                'input[type="checkbox"]:not([data-anl-candidate])')];
+              return {
+                bools: bools.map((b) => b.checked),
+                times: [...d.querySelectorAll('input[type="time"]')]
+                  .map((i) => i.value),
+                sun: (d.querySelector('input[type="text"]') || {}).value
+                  || null,
+                modes: [...d.querySelectorAll('select')].map((s) => s.value),
+              };
+            }
+          }
+          return null;
+        }"""
+    )
+    check(
+        "anl create dialog: defaults match wizard (bools/times/sun/modes)",
+        defaults == {
+            "bools": [False, True, False, True],
+            # Chromium time input value 带秒位（HH:MM:SS），与 toHms 下发一致
+            "times": ["22:00:00", "06:00:00"],
+            "sun": "sun.sun",
+            "modes": ["sunset", "sunrise"],
+        },
+        str(defaults),
+    )
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('新建夜灯组')) {
+              for (const cb of d.querySelectorAll('[data-anl-candidate]'))
+                cb.checked = true;
+              [...d.querySelectorAll('button')].find(
+                (x) => x.textContent === '创建').click();
+              return true;
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => (window.__servicePosts || []).some(
+          (p) => p.path === '/api/fumiha_lighting/anl/group')""",
+        timeout=4000,
+    )
+    create_body = page13.evaluate(
+        """() => {
+          const post = (window.__servicePosts || []).find(
+            (p) => p.path === '/api/fumiha_lighting/anl/group');
+          return JSON.parse(post.body);
+        }"""
+    )
+    check(
+        "anl create dialog: POST body three sections match wizard shape",
+        create_body["lights"] == [
+            "light.bedroom", "light.hallway", "light.balcony", "light.study",
+        ]
+        and sorted(create_body["times"]) == sorted([
+            "start_mode", "end_mode", "trigger_time", "end_time",
+            "start_offset", "end_offset", "sun_entity",
+            "start_transition", "end_transition", "transition_interval",
+        ])
+        and sorted(create_body["params"]) == sorted([
+            "day_enabled", "brightness", "color_temp_kelvin",
+            "day_brightness", "day_color_temp_kelvin",
+            "tolerance_brightness", "tolerance_kelvin",
+            "verify_delay", "settle_delay", "turn_on_listen",
+            "only_when_on", "respect_manual",
+        ])
+        and create_body["times"]["start_mode"] == "sunset"
+        and create_body["times"]["trigger_time"] == "22:00:00"
+        and create_body["params"]["brightness"] == 25
+        and create_body["params"]["day_enabled"] is False,
+        str(create_body)[:300],
+    )
+
+    # 用例 6 前半：删除确认框取消 → 零 POST
+    posts_before = page13.evaluate("() => (window.__servicePosts || []).length")
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const card = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-manager="anl1"]');
+            if (card) {
+              const btn = card.querySelector('[data-action="group-delete"]');
+              if (btn) { btn.click(); return true; }
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('删除夜灯组')) return true;
+          }
+          return false;
+        }""",
+        timeout=9000,
+    )
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('删除夜灯组')) {
+              [...d.querySelectorAll('button')].find(
+                (x) => x.textContent === '取消').click();
+              return true;
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_timeout(400)
+    posts_after = page13.evaluate("() => (window.__servicePosts || []).length")
+    check("anl group delete: cancel posts nothing", posts_after == posts_before)
+
+    # 用例 6 后半：确认 → POST entry_id → 成功 ack
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const card = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-manager="anl1"]');
+            if (card) {
+              const btn = card.querySelector('[data-action="group-delete"]');
+              if (btn) { btn.click(); return true; }
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('删除夜灯组')) return true;
+          }
+          return false;
+        }""",
+        timeout=9000,
+    )
+    page13.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('删除夜灯组')) {
+              [...d.querySelectorAll('button')].find(
+                (x) => x.textContent === '删除').click();
+              return true;
+            }
+          }
+          return false;
+        }"""
+    )
+    page13.wait_for_function(
+        """() => (window.__servicePosts || []).some(
+          (p) => p.path === '/api/fumiha_lighting/anl/group/delete'
+          && JSON.parse(p.body).entry_id === 'anl1')""",
+        timeout=4000,
+    )
+    check("anl group delete: confirm POSTs entry_id", True)
+    page13.close()
+
+    # 用例 5：?groupfail=1 → 服务端 400 error 原文透传弹窗 err 行
+    page14 = browser.new_page(viewport={"width": 1280, "height": 900})
+    page14.goto(base + "/?groupfail=1")
+    page14.evaluate("() => { location.hash = 'pn=anl.main'; }")
+    wait_page_dom(page14, '[data-manager="anl1"]')
+    page14.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const btn = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-action="group-create"]');
+            if (btn) { btn.click(); return true; }
+          }
+          return false;
+        }"""
+    )
+    page14.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('新建夜灯组')) return true;
+          }
+          return false;
+        }""",
+        timeout=9000,
+    )
+    page14.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('新建夜灯组')) {
+              for (const cb of d.querySelectorAll('[data-anl-candidate]'))
+                cb.checked = true;
+              [...d.querySelectorAll('button')].find(
+                (x) => x.textContent === '创建').click();
+              return true;
+            }
+          }
+          return false;
+        }"""
+    )
+    page14.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d) {
+              const err = d.querySelector('.fx-error');
+              if (err && err.style.display !== 'none'
+                  && err.textContent.includes('建组校验失败')) return true;
+            }
+          }
+          return false;
+        }""",
+        timeout=4000,
+    )
+    check(
+        "anl create dialog: server 400 error text surfaces in dialog", True
+    )
+    page14.close()
+
+    # 用例 6 失败分支：?deletefail=1 → 失败 ack toast（服务端 error 原文）
+    page15 = browser.new_page(viewport={"width": 1280, "height": 900})
+    page15.goto(base + "/?deletefail=1")
+    page15.evaluate("() => { location.hash = 'pn=anl.main'; }")
+    wait_page_dom(page15, '[data-manager="anl1"]')
+    page15.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const card = el.shadowRoot
+              && el.shadowRoot.querySelector('[data-manager="anl1"]');
+            if (card) {
+              const btn = card.querySelector('[data-action="group-delete"]');
+              if (btn) { btn.click(); return true; }
+            }
+          }
+          return false;
+        }"""
+    )
+    page15.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('删除夜灯组')) return true;
+          }
+          return false;
+        }""",
+        timeout=9000,
+    )
+    page15.evaluate(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const d = el.shadowRoot
+              && el.shadowRoot.querySelector('dialog.fx-dialog');
+            if (d && d.textContent.includes('删除夜灯组')) {
+              [...d.querySelectorAll('button')].find(
+                (x) => x.textContent === '删除').click();
+              return true;
+            }
+          }
+          return false;
+        }"""
+    )
+    page15.wait_for_function(
+        """() => {
+          const p = document.getElementById('hub');
+          for (const el of p.shadowRoot.querySelectorAll('*')) {
+            const t = el.shadowRoot && el.shadowRoot.querySelector('.fx-toast');
+            if (t && t.textContent.includes('删除夜灯组 失败')
+                && t.textContent.includes('模拟')) return true;
+          }
+          return false;
+        }""",
+        timeout=4000,
+    )
+    check("anl group delete: server 400 failure ack toast visible", True)
+    page15.close()
+
     check("no page errors so far", not errors, "; ".join(errors[:3]))
 
     shots = [

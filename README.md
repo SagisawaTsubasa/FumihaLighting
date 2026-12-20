@@ -17,7 +17,7 @@
 ## 架构
 
 - 页面（文羽面板壳内 `luxbalance.main` / `anl.main` 两个页签；壳缺席时各自回落独立侧边栏面板）
-- REST：`GET /api/fumiha_lighting/lux/overview`、`GET /api/fumiha_lighting/anl/snapshot`；写：`POST /api/fumiha_lighting/lux/target|calibrate|calibrate/cancel`、`GET|POST /api/fumiha_lighting/lux/link_group`（联动组面板内编辑，V1.7.1）、`POST /api/fumiha_lighting/anl/trigger`、`GET|POST /api/fumiha_lighting/anl/config`（夜灯设置读写，V1.4.0）
+- REST：`GET /api/fumiha_lighting/lux/overview`、`GET /api/fumiha_lighting/anl/snapshot`（V1.10.0 起顶层附 `candidates` 可选灯清单与 `limits` 表单规格）；写：`POST /api/fumiha_lighting/lux/target|calibrate|calibrate/cancel`、`GET|POST /api/fumiha_lighting/lux/link_group`（联动组面板内编辑，V1.7.1）、`POST /api/fumiha_lighting/anl/trigger`、`GET|POST /api/fumiha_lighting/anl/config`（夜灯设置读写，V1.4.0；V1.10.0 起带 `lights` 分节——改灯=改条目身份，灯集落 data 并重绑 `unique_id`，撞名预检 400）、`POST /api/fumiha_lighting/anl/group`（建组，服务端串原生向导）、`POST /api/fumiha_lighting/anl/group/delete`（删组，走原生 `async_remove`）
 - 服务（自动化面）：`fumiha_lighting.calibrate`（目标未命中/互斥跳过时抛错）、`fumiha_lighting.trigger_now`
 - `static/kit.js`、`static/tokens.css` 为 FumihaHub vendored 副本（锁步更新）
 
@@ -25,7 +25,7 @@
 
 **原生向导只保留 3 步**：选择灯具 → 时间锚点（开始/结束方式 + 固定时间/偏移 + 太阳实体 + 过渡时长，一页）→ 全局参数（夜间/日间亮度色温、容差、延迟、行为开关）。
 
-**逐灯覆盖与额外时段在「夜灯助手」页面编辑**（点条目卡「⚙ 设置」或灯卡「逐灯设置」）：
+**逐灯覆盖与额外时段在「夜灯助手」页面编辑**（点条目卡「⚙ 设置」或灯卡「逐灯设置」）。**灯组管理也在页面上（V1.10.0 起）**：组卡「灯具」按钮多选改灯（保存走 `/anl/config` 新 `lights` 分节，改灯会重绑组身份）、页面头部「＋ 新建夜灯组」三节表单建组（服务端串原生向导）、组卡「删除」确认后走原生删除：
 
 - 全局设置弹窗：时间锚点、全部参数、额外时段增删改（0–5 个），保存经 `POST /api/fumiha_lighting/anl/config` 写入条目 options，自动重载生效；
 - 逐灯设置弹窗：「跟随全局」开关 + 夜间/日间/各额外时段参数覆盖，取消覆盖即恢复全局；

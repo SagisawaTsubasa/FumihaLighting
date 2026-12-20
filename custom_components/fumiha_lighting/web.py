@@ -816,6 +816,15 @@ class AnlConfigView(HomeAssistantView):
                 merged[CONF_DAY_CI_LIGHTS] = [
                     e for e in ci_now if e in lights
                 ]
+            elif old_ci_lights:
+                # legacy（day_ci_enabled=true，无显式键）：写侧迁移对偶——
+                # 展开为改前灯集（old_ci_lights 即生效判据值）再按新灯集
+                # 裁剪，与 flow 侧 _carry_gui_keys（anl/flow.py:405-410）
+                # 同构；显式落键防死键 pop 后回填未裁剪旧全集
+                # （ANL-F-185）。扩容时新灯不自动入 CI（对偶语义同向导）。
+                merged[CONF_DAY_CI_LIGHTS] = [
+                    e for e in old_ci_lights if e in lights
+                ]
 
         if "times" in patch:
             clean, err = validate_times(patch["times"])
@@ -989,14 +998,14 @@ class AnlConfigView(HomeAssistantView):
                 for entity_id in old_ci_lights
                 if entity_id in index
             }
-            new_lights = (
+            new_ci_lights = (
                 entry_effective_day_ci_lights(merged)
                 if merged.get(CONF_DAY_ENABLED)
                 else []
             )
             new_zones = {
                 index[entity_id]["virtual_entity_id"]
-                for entity_id in new_lights
+                for entity_id in new_ci_lights
                 if entity_id in index
             }
             # F-083：归还统一走 async_release_virtual_light（lux mode 守卫

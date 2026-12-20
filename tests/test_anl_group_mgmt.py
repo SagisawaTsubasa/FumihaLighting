@@ -25,6 +25,7 @@ from test_web import (
 
 from custom_components.fumiha_lighting import web
 from custom_components.fumiha_lighting.anl.const import (
+    CONF_DAY_CI_ENABLED,
     CONF_DAY_CI_LIGHTS,
     CONF_DAY_ENABLED,
     CONF_LIGHTS,
@@ -230,6 +231,9 @@ def test_lights_section_shrinks_trims_overrides_and_ci():
     assert options[CONF_DAY_CI_LIGHTS] == []
     assert options[CONF_LIGHTS] == ["light.a"]
     assert hass.config_entries.updates[0][1]["unique_id"] == "anl:light.a"
+    assert hass.config_entries.updates[0][1]["data"][CONF_LIGHTS] == [
+        "light.a"
+    ]
 
 
 def test_lights_section_shrink_releases_removed_ci_virtual():
@@ -303,6 +307,95 @@ def test_lights_section_absent_keeps_options_only_write():
     kw = hass.config_entries.updates[0][1]
     assert "data" not in kw and "unique_id" not in kw
     assert kw["options"]["brightness"] == 40
+
+
+def test_lights_section_ci_entry_params_only_writes_options_alone():
+    """ANL-F-184 分叉一判别钉：带 CI 条目（显式键与 legacy 两种存量形状）
+    仅改 params → 归还块只算差集、不得触碰 new_lights 哨兵，落盘走
+    options-only（kw 无 data/unique_id）。修复前归还块把哨兵覆盖成 CI
+    清单 → 双写分支把 data.lights 改写成 CI 清单且 unique_id=None。"""
+    for extra, label in (
+        ({CONF_DAY_CI_LIGHTS: ["light.a"]}, "显式键"),
+        ({CONF_DAY_CI_ENABLED: True}, "legacy day_ci_enabled"),
+    ):
+        hass = _stub_ce_hass()
+        entry = _domain_entry(
+            entry_id="anl1",
+            data={"kind": KIND_ANL, CONF_LIGHTS: ["light.a"], **extra},
+            unique_id="anl:light.a",
+        )
+        hass.config_entries.add(entry)
+        _anl_bucket(hass, _config_manager(entry))
+        resp = _post_config(hass, {"params": {"brightness": 40}})
+        assert resp.payload["ok"] is True, label
+        kw = hass.config_entries.updates[0][1]
+        assert "data" not in kw and "unique_id" not in kw, label
+        assert kw["options"]["brightness"] == 40, label
+
+
+def test_lights_section_legacy_ci_shrink_trims_and_releases():
+    """ANL-F-185 判别钉：legacy 形状（day_ci_enabled=true、无显式键）收缩
+    灯集 → 写侧迁移对偶把改前生效清单展开裁剪物化（_carry_gui_keys 同
+    构，⊆ 新灯集），被移除灯的虚拟灯归还 turn_off，data.lights/unique_id
+    同步重绑。修复前裁剪跳过 → 回填未裁剪旧全集残留存储、归还差集吃旧
+    值静默不归还。"""
+    hass = _stub_ce_hass()
+    entry = _domain_entry(
+        entry_id="anl1",
+        data={
+            "kind": KIND_ANL,
+            CONF_LIGHTS: ["light.a", "light.b"],
+            CONF_DAY_ENABLED: True,
+            CONF_DAY_CI_ENABLED: True,
+        },
+        unique_id="anl:light.a,light.b",
+    )
+    hass.config_entries.add(entry)
+    _anl_bucket(hass, _config_manager(entry))
+    stubs.seed_light_zone(hass, "lux-x", "light.b", "卫生间", "light.b_virt")
+    stubs.seed_registry_entity("light.a")
+    hass.states = SimpleNamespace(
+        get=lambda eid: SimpleNamespace(attributes={"mode": "active"})
+    )
+    resp = _post_config(hass, {CONF_LIGHTS: ["light.a"]})
+    assert resp.payload["ok"] is True
+    kw = hass.config_entries.updates[0][1]
+    assert kw["options"][CONF_DAY_CI_LIGHTS] == ["light.a"]
+    assert kw["data"][CONF_LIGHTS] == ["light.a"]
+    assert kw["unique_id"] == "anl:light.a"
+    assert ("light", "turn_off", {"entity_id": "light.b_virt"}) in (
+        hass.services.calls
+    )
+
+
+def test_lights_section_legacy_ci_grow_freezes_old_set():
+    """ANL-F-185 语义选型钉：legacy 形状扩容 → 物化值=改前生效清单∩新灯
+    集（_carry_gui_keys 对偶语义），新灯不自动入 CI——与向导改灯同构。
+    防按「新灯集全集」重写（那会让扩容静默扩 CI）。"""
+    hass = _stub_ce_hass()
+    entry = _domain_entry(
+        entry_id="anl1",
+        data={
+            "kind": KIND_ANL,
+            CONF_LIGHTS: ["light.a", "light.b"],
+            CONF_DAY_ENABLED: True,
+            CONF_DAY_CI_ENABLED: True,
+        },
+        unique_id="anl:light.a,light.b",
+    )
+    hass.config_entries.add(entry)
+    _anl_bucket(hass, _config_manager(entry))
+    stubs.seed_registry_entity("light.a")
+    stubs.seed_registry_entity("light.b")
+    stubs.seed_registry_entity("light.c")
+    resp = _post_config(
+        hass, {CONF_LIGHTS: ["light.a", "light.b", "light.c"]}
+    )
+    assert resp.payload["ok"] is True
+    kw = hass.config_entries.updates[0][1]
+    assert kw["options"][CONF_DAY_CI_LIGHTS] == ["light.a", "light.b"]
+    assert kw["data"][CONF_LIGHTS] == ["light.a", "light.b", "light.c"]
+    assert kw["unique_id"] == "anl:light.a,light.b,light.c"
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +552,32 @@ def test_group_create_invalid_data_cleanup():
                 {
                     "lights": ["light.a"],
                     "times": dict(_FULL_TIMES),
+                    "params": dict(_FULL_PARAMS),
+                },
+            )
+        )
+    )
+    assert resp.status == 400
+    assert "表单校验失败" in resp.payload["error"]
+    assert hass.config_entries.flow.in_progress() == []
+    assert len(hass.config_entries.flow.aborted) == 1
+
+
+def test_group_create_schema_reject_stale_shape():
+    """桩真 schema 校验判别钉（ANL-F-189）：载荷带 schema 外键 →
+    vol.Invalid → InvalidData 路径真触发（不再只能 fail_next_configure
+    注入）→ 400「表单校验失败」+ async_abort 清 progress。"""
+    hass = _stub_ce_hass()
+    stubs.seed_registry_entity("light.a")
+    stale_times = dict(_FULL_TIMES)
+    stale_times["stale_key"] = 1  # schema 外键 → extra keys not allowed
+    resp = run(
+        web.AnlGroupCreateView().post(
+            FakeRequest(
+                hass,
+                {
+                    "lights": ["light.a"],
+                    "times": stale_times,
                     "params": dict(_FULL_PARAMS),
                 },
             )
